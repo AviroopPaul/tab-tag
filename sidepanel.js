@@ -1,9 +1,18 @@
 /* TabTag — natural-language search over your Chrome history.
-   A small tool-calling agent loop against Groq's chat completions API. */
+   A small tool-calling agent loop against Groq's chat completions API.
+
+   Token budget matters: Groq's free tier allows ~8k tokens/minute, so tool
+   results are compact numeric-id records (no full URLs — the extension keeps
+   an id → url map and show_results references ids), model reasoning is never
+   re-sent, and conversation context is trimmed. */
 
 const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 const DEFAULT_MODEL = "openai/gpt-oss-120b";
-const MAX_AGENT_STEPS = 12;
+const MAX_AGENT_STEPS = 10;
+const MAX_CONTEXT_MESSAGES = 8; // prior turns sent to the model
+const MAX_CONTEXT_CHARS = 1500; // per prior turn
+const MAX_TOOL_RESULT_CHARS = 7000;
+const MAX_SAVED_CHATS = 100;
 
 const $ = (id) => document.getElementById(id);
 const chatEl = $("chat");
@@ -13,9 +22,23 @@ const statusEl = $("status");
 const statusText = $("status-text");
 const emptyEl = $("empty-state");
 const settingsEl = $("settings");
+const historyEl = $("history");
 
-let conversation = []; // OpenAI-style message history (user/assistant turns only)
+let conversation = []; // OpenAI-style user/assistant turns (LLM context)
+let transcript = []; // render events, persisted so chats restore pixel-perfect
+let currentChatId = null;
 let busy = false;
+
+/* Session-scoped registry of pages the model has seen: id → {url, title}.
+   The model only ever handles the small integer ids. */
+const resultCache = new Map();
+let nextResultId = 1;
+
+function cacheResult(url, title) {
+  const id = nextResultId++;
+  resultCache.set(id, { url, title });
+  return id;
+}
 
 /* ————— settings ————— */
 
@@ -55,11 +78,128 @@ $("save-settings").addEventListener("click", async () => {
   setTimeout(() => (note.hidden = true), 1600);
 });
 
-$("clear-btn").addEventListener("click", () => {
+/* ————— chat persistence ————— */
+
+async function getChats() {
+  const stored = await chrome.storage.local.get("chats");
+  return Array.isArray(stored.chats) ? stored.chats : [];
+}
+
+async function saveCurrentChat() {
+  if (transcript.length === 0) return;
+  const chats = await getChats();
+  const now = Date.now();
+  if (!currentChatId) {
+    currentChatId = "c_" + now.toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+  const idx = chats.findIndex((c) => c.id === currentChatId);
+  const firstUser = transcript.find((e) => e.t === "user");
+  const chat = {
+    id: currentChatId,
+    title: (firstUser?.text || "Untitled chat").slice(0, 80),
+    createdAt: idx >= 0 ? chats[idx].createdAt : now,
+    updatedAt: now,
+    conversation,
+    transcript,
+  };
+  if (idx >= 0) chats.splice(idx, 1);
+  chats.unshift(chat);
+  await chrome.storage.local.set({ chats: chats.slice(0, MAX_SAVED_CHATS) });
+}
+
+async function deleteChat(id) {
+  const chats = (await getChats()).filter((c) => c.id !== id);
+  await chrome.storage.local.set({ chats });
+  if (id === currentChatId) newChat();
+  renderHistory(chats);
+}
+
+function newChat() {
   conversation = [];
+  transcript = [];
+  currentChatId = null;
   chatEl.querySelectorAll(".msg").forEach((n) => n.remove());
   emptyEl.hidden = false;
+  inputEl.focus();
+}
+
+async function openChat(id) {
+  const chat = (await getChats()).find((c) => c.id === id);
+  if (!chat) return;
+  newChat();
+  currentChatId = chat.id;
+  conversation = chat.conversation || [];
+  transcript = [];
+  for (const e of chat.transcript || []) {
+    if (e.t === "user") renderUser(e.text);
+    else if (e.t === "text") renderAssistantText(e.text);
+    else if (e.t === "results") renderResults(e.summary, e.results);
+  }
+  historyEl.hidden = true;
+}
+
+function relativeTime(ms) {
+  const mins = Math.round((Date.now() - ms) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.round(hours / 24);
+  return days === 1 ? "yesterday" : `${days}d ago`;
+}
+
+function renderHistory(chats) {
+  const list = $("history-list");
+  list.textContent = "";
+  $("history-empty").hidden = chats.length > 0;
+
+  for (const chat of chats) {
+    const item = document.createElement("div");
+    item.className = "history-item" + (chat.id === currentChatId ? " is-current" : "");
+
+    const main = document.createElement("button");
+    main.className = "history-open";
+    main.addEventListener("click", () => openChat(chat.id));
+
+    const title = document.createElement("div");
+    title.className = "history-title";
+    title.textContent = chat.title;
+
+    const meta = document.createElement("div");
+    meta.className = "history-meta";
+    const turns = (chat.transcript || []).filter((e) => e.t === "user").length;
+    meta.textContent = `${relativeTime(chat.updatedAt)} · ${turns} ${turns === 1 ? "question" : "questions"}`;
+    if (chat.id === currentChatId) {
+      const badge = document.createElement("span");
+      badge.className = "history-current";
+      badge.textContent = " · current";
+      meta.appendChild(badge);
+    }
+
+    main.append(title, meta);
+
+    const del = document.createElement("button");
+    del.className = "icon-btn history-delete";
+    del.title = "Delete chat";
+    del.setAttribute("aria-label", "Delete chat");
+    del.innerHTML =
+      '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M3 4.5h10M6.5 4.5V3.2a.7.7 0 0 1 .7-.7h1.6a.7.7 0 0 1 .7.7v1.3M4.5 4.5l.6 8.3a1 1 0 0 0 1 .95h3.8a1 1 0 0 0 1-.95l.6-8.3"/></svg>';
+    del.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deleteChat(chat.id);
+    });
+
+    item.append(main, del);
+    list.appendChild(item);
+  }
+}
+
+$("history-btn").addEventListener("click", async () => {
+  renderHistory(await getChats());
+  historyEl.hidden = false;
 });
+$("history-close").addEventListener("click", () => (historyEl.hidden = true));
+$("new-chat-btn").addEventListener("click", newChat);
 
 /* ————— tools the model can call ————— */
 
@@ -69,7 +209,7 @@ const TOOLS = [
     function: {
       name: "search_history",
       description:
-        "Search the user's Chrome browsing history with one or more keyword queries at once. Each query is matched against page titles and URLs; results are merged and deduplicated. Pass many synonyms and likely brand/site names in a single call. An empty-string query returns the most recent history.",
+        "Search the user's Chrome browsing history with one or more keyword queries at once. Each query is matched against page titles and URLs; results are merged and deduplicated. Pass many synonyms and likely brand/site names in a single call. An empty-string query returns the most recent history. Each result has a numeric id — use those ids in show_results.",
       parameters: {
         type: "object",
         properties: {
@@ -83,10 +223,6 @@ const TOOLS = [
             type: "number",
             description: "How many days back to search. Default 30, max 365.",
           },
-          max_results: {
-            type: "number",
-            description: "Max entries to return per query. Default 25, max 100.",
-          },
         },
         required: ["queries"],
       },
@@ -96,7 +232,8 @@ const TOOLS = [
     type: "function",
     function: {
       name: "get_open_tabs",
-      description: "List every tab currently open in the browser, across all windows.",
+      description:
+        "List every tab currently open in the browser, across all windows. Each result has a numeric id — use those ids in show_results.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -104,7 +241,8 @@ const TOOLS = [
     type: "function",
     function: {
       name: "get_recently_closed",
-      description: "List tabs the user closed recently in this browser session.",
+      description:
+        "List tabs the user closed recently in this browser session. Each result has a numeric id — use those ids in show_results.",
       parameters: { type: "object", properties: {} },
     },
   },
@@ -113,7 +251,7 @@ const TOOLS = [
     function: {
       name: "show_results",
       description:
-        "Present the final answer to the user as clickable tab cards. Call this exactly once, as your last step, whenever you found one or more matching pages — even a single match must go through show_results. Order results best-match first.",
+        "Present the final answer to the user as clickable tab cards. Call this exactly once, as your last step, whenever you found one or more matching pages — even a single match must go through show_results. Reference pages by the numeric id a tool gave you. Order results best-match first.",
       parameters: {
         type: "object",
         properties: {
@@ -126,14 +264,16 @@ const TOOLS = [
             items: {
               type: "object",
               properties: {
-                url: { type: "string" },
-                title: { type: "string" },
+                id: {
+                  type: "number",
+                  description: "The numeric id of a page returned by a tool in this conversation.",
+                },
                 reason: {
                   type: "string",
                   description: "Optional short note, e.g. 'visited 3 days ago'.",
                 },
               },
-              required: ["url", "title"],
+              required: ["id"],
             },
           },
         },
@@ -158,56 +298,78 @@ const TOOLS = [
   },
 ];
 
+/* Compact record the model sees: small id, short title, host + trimmed path,
+   compact local timestamp. Full URLs stay in resultCache. */
+function toRecord(url, title, extra = {}) {
+  let host = "";
+  let path = "";
+  try {
+    const u = new URL(url);
+    host = u.hostname.replace(/^www\./, "");
+    path = (u.pathname + u.search).slice(0, 50);
+    if (path === "/") path = "";
+  } catch {
+    host = String(url).slice(0, 50);
+  }
+  return {
+    id: cacheResult(url, title),
+    title: (title || "(untitled)").slice(0, 80),
+    host,
+    ...(path ? { path } : {}),
+    ...extra,
+  };
+}
+
+function compactTime(ms) {
+  const d = new Date(ms);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 async function execTool(name, args) {
   if (name === "search_history") {
     const daysBack = Math.min(Math.max(args.days_back ?? 30, 1), 365);
-    const maxResults = Math.min(Math.max(args.max_results ?? 25, 1), 100);
-    const queries = (Array.isArray(args.queries) ? args.queries : [args.query ?? ""])
-      .slice(0, 10);
+    const queries = (Array.isArray(args.queries) ? args.queries : [args.query ?? ""]).slice(0, 10);
     const startTime = Date.now() - daysBack * 86400000;
     const batches = await Promise.all(
       queries.map((q) =>
         chrome.history
-          .search({ text: String(q ?? ""), startTime, maxResults })
+          .search({ text: String(q ?? ""), startTime, maxResults: 25 })
           .catch(() => [])
       )
     );
     const seen = new Set();
     const merged = [];
     for (const it of batches.flat()) {
-      if (seen.has(it.url)) continue;
-      seen.add(it.url);
-      merged.push({
-        title: (it.title || "(untitled)").slice(0, 120),
-        url: it.url,
-        lastVisited: new Date(it.lastVisitTime).toISOString(),
-        visitCount: it.visitCount,
-      });
+      const key = it.url.split("#")[0];
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push({ it, last: it.lastVisitTime });
     }
-    merged.sort((a, b) => (a.lastVisited < b.lastVisited ? 1 : -1));
-    return merged.slice(0, 80);
+    merged.sort((a, b) => b.last - a.last);
+    return merged.slice(0, 40).map(({ it }) =>
+      toRecord(it.url, it.title, {
+        last: compactTime(it.lastVisitTime),
+        visits: it.visitCount,
+      })
+    );
   }
 
   if (name === "get_open_tabs") {
     const tabs = await chrome.tabs.query({});
     return tabs
       .filter((t) => t.url && !t.url.startsWith("chrome-extension://"))
-      .map((t) => ({
-        title: (t.title || "(untitled)").slice(0, 120),
-        url: t.url,
-        active: t.active,
-      }));
+      .slice(0, 60)
+      .map((t) => toRecord(t.url, t.title, t.active ? { active: true } : {}));
   }
 
   if (name === "get_recently_closed") {
     const sessions = await chrome.sessions.getRecentlyClosed({ maxResults: 25 });
     return sessions
       .filter((s) => s.tab && s.tab.url)
-      .map((s) => ({
-        title: (s.tab.title || "(untitled)").slice(0, 120),
-        url: s.tab.url,
-        closedAt: new Date(s.lastModified * 1000).toISOString(),
-      }));
+      .map((s) =>
+        toRecord(s.tab.url, s.tab.title, { closed: compactTime(s.lastModified * 1000) })
+      );
   }
 
   throw new Error(`Unknown tool: ${name}`);
@@ -219,9 +381,9 @@ function systemPrompt() {
     "You are TabTag, an assistant living in a Chrome side panel. Your one job: help the user re-find pages — tabs they have open now, closed recently, or visited days or weeks ago.",
     `Current local date and time: ${now.toString()}.`,
     "Strategy: think about what words would appear in the page's TITLE or URL, then call search_history ONCE with a wide net of queries — synonyms, category words, and likely brand or site names (e.g. for 'clothing website': ['clothing','fashion','wear','zara','h&m','uniqlo','myntra','shop']). Use days_back generously when the user is vague about time. Add one follow-up search only if the first came back empty.",
-    "Filter and rank the raw results yourself: drop irrelevant hits, deduplicate near-identical URLs from the same site, and respect any time hints the user gave (using lastVisited).",
-    "OUTPUT PROTOCOL: you can only act through tools. Every conversation ends with exactly one call to either show_results (when you have any candidate pages — this renders clickable tab cards) or reply (only when you found nothing or the user asked a general question). Prefer recall over precision in show_results: the user wants a list to pick from, so include every plausible candidate (up to 8) rather than guessing a single winner.",
-    "Never invent URLs — only ever show URLs returned by tools. Be concise; no filler.",
+    "Filter and rank the raw results yourself: drop irrelevant hits, deduplicate near-identical pages from the same site, and respect any time hints the user gave (using the 'last' timestamp).",
+    "OUTPUT PROTOCOL: you can only act through tools. Every conversation ends with exactly one call to either show_results (when you have any candidate pages — this renders clickable tab cards) or reply (only when you found nothing or the user asked a general question). Pages are referenced by the numeric id from tool results — never write out URLs. Prefer recall over precision in show_results: the user wants a list to pick from, so include every plausible candidate (up to 8) rather than guessing a single winner.",
+    "Be concise; no filler.",
   ].join("\n");
 }
 
@@ -260,19 +422,21 @@ function salvageFailedToolCall(errBody) {
 async function groqChat(messages, { apiKey, model }) {
   let lastErr;
   for (let attempt = 0; attempt < 3; attempt++) {
+    const payload = JSON.stringify({
+      model,
+      messages,
+      tools: TOOLS,
+      tool_choice: "required",
+      temperature: 0.2,
+    });
+    console.debug(`[tabtag] request ~${Math.round(payload.length / 4)} tokens (${payload.length} chars)`);
     const res = await fetch(GROQ_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({
-        model,
-        messages,
-        tools: TOOLS,
-        tool_choice: "required",
-        temperature: 0.2,
-      }),
+      body: payload,
     });
     if (res.ok) {
       const data = await res.json();
@@ -281,12 +445,18 @@ async function groqChat(messages, { apiKey, model }) {
 
     const body = await res.text().catch(() => "");
     if (res.status === 401) throw new Error("AUTH");
+    if (res.status === 413) throw new Error("TOO_LARGE");
 
-    if (res.status === 400 && body.includes("tool_use_failed")) {
+    // tool_use_failed: hallucinated tool name (salvageable). output_parse_failed:
+    // loose prose instead of a tool call. Both are stochastic — retry.
+    if (
+      res.status === 400 &&
+      (body.includes("tool_use_failed") || body.includes("output_parse_failed"))
+    ) {
       const salvaged = salvageFailedToolCall(body);
       if (salvaged) return salvaged;
       lastErr = new Error(`Groq API error 400: ${body.slice(0, 300)}`);
-      continue; // stochastic — retry
+      continue;
     }
     if (res.status === 429 || res.status >= 500) {
       lastErr = new Error(`Groq API error ${res.status}: ${body.slice(0, 300)}`);
@@ -310,8 +480,26 @@ const TOOL_STATUS = {
   show_results: () => "assembling results",
 };
 
+/* Only recent turns, each length-capped, are sent as context. */
+function contextMessages() {
+  return conversation.slice(-MAX_CONTEXT_MESSAGES).map((m) => ({
+    role: m.role,
+    content: String(m.content).slice(0, MAX_CONTEXT_CHARS),
+  }));
+}
+
+function resolveResults(rawResults) {
+  const resolved = [];
+  for (const r of Array.isArray(rawResults) ? rawResults : []) {
+    const hit = resultCache.get(Number(r.id));
+    if (hit) resolved.push({ url: hit.url, title: hit.title, reason: r.reason });
+    else if (r.url) resolved.push({ url: r.url, title: r.title || r.url, reason: r.reason });
+  }
+  return resolved;
+}
+
 async function runAgent(settings) {
-  const messages = [{ role: "system", content: systemPrompt() }, ...conversation];
+  const messages = [{ role: "system", content: systemPrompt() }, ...contextMessages()];
 
   for (let step = 0; step < MAX_AGENT_STEPS; step++) {
     setStatus(step === 0 ? "thinking…" : "narrowing it down…");
@@ -334,14 +522,15 @@ async function runAgent(settings) {
     );
 
     if (!msg.tool_calls || msg.tool_calls.length === 0) {
-      // Plain-text answer.
+      // Shouldn't happen with tool_choice=required, but handle gracefully.
       const text = msg.content || "I couldn't come up with an answer — try rephrasing?";
       conversation.push({ role: "assistant", content: text });
       renderAssistantText(text);
       return;
     }
 
-    messages.push(msg);
+    // Re-send only what the API needs — never the reasoning tokens.
+    messages.push({ role: "assistant", content: msg.content ?? null, tool_calls: msg.tool_calls });
 
     for (const call of msg.tool_calls) {
       let args = {};
@@ -360,10 +549,13 @@ async function runAgent(settings) {
 
       if (call.function.name === "show_results") {
         const summary = args.summary || "Here's what I found:";
-        const results = Array.isArray(args.results) ? args.results : [];
+        const results = resolveResults(args.results);
         conversation.push({
           role: "assistant",
-          content: `${summary}\n${results.map((r) => `- ${r.title} — ${r.url}`).join("\n")}`,
+          content: `${summary}\n${results
+            .slice(0, 8)
+            .map((r) => `- ${r.title} — ${r.url}`)
+            .join("\n")}`,
         });
         renderResults(summary, results);
         return;
@@ -376,6 +568,14 @@ async function runAgent(settings) {
       } catch (err) {
         result = { error: String(err.message || err) };
       }
+      // Hard cap the payload so one tool call can never blow the TPM budget.
+      while (
+        Array.isArray(result) &&
+        result.length > 5 &&
+        JSON.stringify(result).length > MAX_TOOL_RESULT_CHARS
+      ) {
+        result = result.slice(0, result.length - 5);
+      }
       messages.push({
         role: "tool",
         tool_call_id: call.id,
@@ -384,7 +584,8 @@ async function runAgent(settings) {
     }
   }
 
-  const fallback = "I ran out of search attempts without a confident match — try adding a detail, like a word from the page title or roughly when you opened it.";
+  const fallback =
+    "I ran out of search attempts without a confident match — try adding a detail, like a word from the page title or roughly when you opened it.";
   conversation.push({ role: "assistant", content: fallback });
   renderAssistantText(fallback);
 }
@@ -416,6 +617,7 @@ function addMsgShell(roleClass, roleLabel) {
 
 function renderUser(text) {
   emptyEl.hidden = true;
+  transcript.push({ t: "user", text });
   addMsgShell("user", "you").textContent = text;
 }
 
@@ -453,6 +655,8 @@ function renderInline(p, line) {
 }
 
 function renderAssistantText(text) {
+  emptyEl.hidden = true;
+  transcript.push({ t: "text", text });
   const body = addMsgShell("assistant", "tabtag");
   for (const para of text.split(/\n{2,}/)) {
     const p = document.createElement("p");
@@ -474,6 +678,8 @@ function faviconUrl(pageUrl) {
 }
 
 function renderResults(summary, results) {
+  emptyEl.hidden = true;
+  transcript.push({ t: "results", summary, results });
   const body = addMsgShell("assistant", "tabtag");
   const p = document.createElement("p");
   p.textContent = summary;
@@ -569,6 +775,10 @@ async function send() {
   } catch (err) {
     if (String(err.message) === "AUTH") {
       renderError("Groq rejected the API key (401).", { linkSettings: true });
+    } else if (String(err.message) === "TOO_LARGE") {
+      renderError(
+        "That request exceeded Groq's free-tier rate limit (8k tokens/minute). Wait a minute and try again — starting a new chat also shrinks the context."
+      );
     } else {
       renderError(String(err.message || err));
     }
@@ -577,6 +787,7 @@ async function send() {
     sendBtn.disabled = false;
     clearStatus();
     inputEl.focus();
+    await saveCurrentChat();
   }
 }
 
