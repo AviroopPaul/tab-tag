@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "TabTag — find any tab you've ever opened",
+  "short_name": "TabTag",
+  "version": "1.0.0",
+  "description": "Ask in plain English for that tab you opened days or weeks ago. TabTag searches your Chrome history and open tabs with AI and hands the tab back to you.",
+  "permissions": ["history", "tabs", "sessions", "storage", "sidePanel", "favicon"],
+  "host_permissions": ["https://api.groq.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "action": {
+    "default_title": "Open TabTag"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}
