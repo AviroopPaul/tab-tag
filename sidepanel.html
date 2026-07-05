@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>TabTag</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Schibsted+Grotesk:ital,wght@0,400;0,500;0,600;1,400&family=Spline+Sans+Mono:wght@400;500&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="sidepanel.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="wordmark">
+        <span class="wordmark-tab">tab</span><span class="wordmark-dot">·</span><span class="wordmark-tag">tag</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="clear-btn" class="icon-btn" title="Clear conversation" aria-label="Clear conversation">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+            <path d="M3 4.5h10M6.5 4.5V3.2a.7.7 0 0 1 .7-.7h1.6a.7.7 0 0 1 .7.7v1.3M4.5 4.5l.6 8.3a1 1 0 0 0 1 .95h3.8a1 1 0 0 0 1-.95l.6-8.3" />
+          </svg>
+        </button>
+        <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="8" r="2.2" />
+            <path d="M8 1.8v1.9M8 12.3v1.9M1.8 8h1.9M12.3 8h1.9M3.6 3.6l1.35 1.35M11.05 11.05l1.35 1.35M12.4 3.6l-1.35 1.35M4.95 11.05L3.6 12.4" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="chat" class="chat" aria-live="polite">
+      <div id="empty-state" class="empty">
+        <p class="empty-kicker">memory for your browser</p>
+        <h1 class="empty-title">Find any tab<br /><em>you've ever opened.</em></h1>
+        <p class="empty-copy">
+          Ask in plain English. TabTag searches your Chrome history, open tabs
+          and recently closed tabs, then hands the tab back to you.
+        </p>
+        <div class="empty-examples" id="examples">
+          <button class="chip">I opened a clothing website a few days back — list them</button>
+          <button class="chip">that GitHub repo about animations from last week</button>
+          <button class="chip">docs I was reading yesterday morning</button>
+          <button class="chip">which shopping sites do I visit the most?</button>
+        </div>
+        <p class="empty-foot">Runs on Groq · gpt-oss-120b · history never leaves this chat</p>
+      </div>
+    </main>
+
+    <div id="status" class="status" hidden>
+      <span class="status-orb"></span>
+      <span id="status-text" class="status-text">thinking…</span>
+    </div>
+
+    <footer class="composer">
+      <div class="composer-box">
+        <textarea
+          id="input"
+          rows="1"
+          placeholder="Which tab are you looking for?"
+          aria-label="Ask about a tab"
+        ></textarea>
+        <button id="send-btn" class="send-btn" title="Send" aria-label="Send">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M8 12.5v-9M4.2 7.2 8 3.4l3.8 3.8" />
+          </svg>
+        </button>
+      </div>
+    </footer>
+
+    <!-- Settings drawer -->
+    <div id="settings" class="settings" hidden>
+      <div class="settings-head">
+        <h2>Settings</h2>
+        <button id="settings-close" class="icon-btn" title="Close" aria-label="Close settings">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+
+      <label class="field">
+        <span class="field-label">Groq API key</span>
+        <div class="field-row">
+          <input id="api-key" type="password" placeholder="gsk_…" autocomplete="off" spellcheck="false" />
+          <button id="toggle-key" class="ghost-btn" type="button">show</button>
+        </div>
+        <span class="field-hint">
+          Stored only in this browser via <code>chrome.storage</code>. Get a free key at
+          <a href="https://console.groq.com/keys" target="_blank" rel="noreferrer">console.groq.com/keys</a>.
+        </span>
+      </label>
+
+      <label class="field">
+        <span class="field-label">Model</span>
+        <div class="field-row">
+          <input id="model" type="text" placeholder="openai/gpt-oss-120b" spellcheck="false" />
+        </div>
+        <span class="field-hint">Any Groq chat model that supports tool calling.</span>
+      </label>
+
+      <button id="save-settings" class="primary-btn">Save</button>
+      <p id="save-note" class="save-note" hidden>saved ✓</p>
+    </div>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>
