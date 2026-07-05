@@ -10,9 +10,13 @@ site a few days ago and I cannot find it anymore."* Ask it things like:
 and it searches your Chrome history, open tabs and recently closed tabs with an
 LLM, then hands you clickable tab cards.
 
-| Welcome | Searching | Results | Settings |
-| --- | --- | --- | --- |
-| ![Welcome](docs/screenshots/01-welcome.png) | ![Searching](docs/screenshots/03-searching.png) | ![Results](docs/screenshots/04-results.png) | ![Settings](docs/screenshots/02-settings.png) |
+| Welcome | Searching | Results |
+| --- | --- | --- |
+| ![Welcome](docs/screenshots/01-welcome.png) | ![Searching](docs/screenshots/03-searching.png) | ![Results](docs/screenshots/04-results.png) |
+
+| History | Restored chat | Settings |
+| --- | --- | --- |
+| ![History](docs/screenshots/05-history.png) | ![Restored](docs/screenshots/06-restored.png) | ![Settings](docs/screenshots/02-settings.png) |
 
 ## How it works
 
@@ -26,6 +30,16 @@ The side panel runs a small **tool-calling agent loop** against
 | `get_open_tabs` | Lists every open tab across windows |
 | `get_recently_closed` | Recently closed tabs via `chrome.sessions` |
 | `show_results` | Terminal tool — renders the matches as clickable tab cards |
+
+**Token-efficient by design** (Groq's free tier allows ~8k tokens/minute):
+tool results are compact numeric-id records — host + trimmed path, never full
+URLs. The extension keeps an id → URL map locally and `show_results`
+references ids, so a typical request is ~1k tokens instead of 13k+.
+
+**Chat history**: every conversation is saved to `chrome.storage.local`
+automatically. The clock icon opens a history panel where chats can be
+reopened (result cards restore exactly, and follow-up context is preserved)
+or deleted. The `+` icon starts a fresh chat.
 
 The model casts a wide net of synonyms and brand names ("clothing" → *fashion,
 zara, uniqlo, myntra…*), filters and ranks the hits itself, and must finish by

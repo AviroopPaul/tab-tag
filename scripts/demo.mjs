@@ -115,6 +115,46 @@ const answer = await panel.evaluate(() => {
 });
 console.log("assistant said:", JSON.stringify(answer, null, 2));
 
+// ——— chat history: second chat, then the history drawer ———
+await panel.click("#new-chat-btn");
+await panel.fill("#input", "the chrome extension docs page I was reading");
+await panel.click("#send-btn");
+await panel.waitForSelector(".result-card, .msg-assistant, .msg-error", { timeout: 90000 });
+await panel.waitForTimeout(800);
+
+await panel.click("#history-btn");
+await panel.waitForSelector(".history-item");
+await panel.waitForTimeout(300);
+await panel.screenshot({ path: path.join(SHOTS, "05-history.png") });
+console.log("shot: 05-history");
+
+const historyBefore = await panel.evaluate(() =>
+  [...document.querySelectorAll(".history-title")].map((n) => n.textContent)
+);
+console.log("history entries:", JSON.stringify(historyBefore));
+
+// restore the first (clothing) chat and verify its cards come back
+await panel.evaluate(() => {
+  [...document.querySelectorAll(".history-item")].pop()?.querySelector(".history-open").click();
+});
+await panel.waitForSelector(".msg", { timeout: 5000 });
+await panel.waitForTimeout(400);
+await panel.screenshot({ path: path.join(SHOTS, "06-restored.png") });
+const restoredCards = await panel.evaluate(
+  () => document.querySelectorAll(".result-card").length
+);
+console.log("shot: 06-restored — cards restored:", restoredCards);
+
+// delete the second chat and confirm the list shrinks
+await panel.click("#history-btn");
+await panel.waitForSelector(".history-item");
+await panel.evaluate(() => document.querySelector(".history-delete").click());
+await panel.waitForTimeout(400);
+const historyAfter = await panel.evaluate(() =>
+  [...document.querySelectorAll(".history-title")].map((n) => n.textContent)
+);
+console.log("after delete:", JSON.stringify(historyAfter));
+
 await context.close();
 rmSync(PROFILE, { recursive: true, force: true });
 console.log("done");

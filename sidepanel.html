@@ -19,9 +19,15 @@
         <span class="wordmark-tab">tab</span><span class="wordmark-dot">·</span><span class="wordmark-tag">tag</span>
       </div>
       <div class="topbar-actions">
-        <button id="clear-btn" class="icon-btn" title="Clear conversation" aria-label="Clear conversation">
+        <button id="new-chat-btn" class="icon-btn" title="New chat" aria-label="New chat">
           <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
-            <path d="M3 4.5h10M6.5 4.5V3.2a.7.7 0 0 1 .7-.7h1.6a.7.7 0 0 1 .7.7v1.3M4.5 4.5l.6 8.3a1 1 0 0 0 1 .95h3.8a1 1 0 0 0 1-.95l.6-8.3" />
+            <path d="M8 3.5v9M3.5 8h9" />
+          </svg>
+        </button>
+        <button id="history-btn" class="icon-btn" title="Chat history" aria-label="Chat history">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="8" cy="8" r="6.2" />
+            <path d="M8 4.8V8l2.2 1.6" />
           </svg>
         </button>
         <button id="settings-btn" class="icon-btn" title="Settings" aria-label="Settings">
@@ -71,6 +77,20 @@
         </button>
       </div>
     </footer>
+
+    <!-- History drawer -->
+    <div id="history" class="settings" hidden>
+      <div class="settings-head">
+        <h2>History</h2>
+        <button id="history-close" class="icon-btn" title="Close" aria-label="Close history">
+          <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+      <p id="history-empty" class="history-empty" hidden>No saved chats yet — every conversation you start is kept here.</p>
+      <div id="history-list" class="history-list"></div>
+    </div>
 
     <!-- Settings drawer -->
     <div id="settings" class="settings" hidden>
